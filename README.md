@@ -1,212 +1,131 @@
-# Tradutor Realtime
+# 🎙️ Tradutor Realtime
 
-Aplicação Electron que atua como **middleware entre seu headset e apps de chamada** (Teams, Zoom, Discord, Meet), traduzindo simultaneamente sua voz para o idioma do outro lado e a voz do outro lado para o seu idioma — em tempo real, usando a API da OpenAI.
+> Tradução de voz **bidirecional e simultânea** para chamadas (Teams, Zoom, Discord, Meet) — você fala em português, o outro lado ouve em inglês ao vivo, e vice-versa.
 
-> Você fala em português, o outro lado ouve em inglês. O outro lado fala em inglês, você ouve em português. Tudo ao vivo, com a voz preservando tom e cadência do falante.
+![Electron](https://img.shields.io/badge/Electron-2C2E3B?logo=electron&logoColor=white)
+![React](https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+![OpenAI](https://img.shields.io/badge/OpenAI_Realtime_API-412991?logo=openai&logoColor=white)
+![Zustand](https://img.shields.io/badge/Zustand-000000?logo=react&logoColor=white)
 
-## Como funciona (visão geral)
+**[Português](#-português) · [English](#-english)**
 
-A versão atual usa **apenas 1 cabo de áudio virtual** (VB-CABLE simples) + **captura de janela via getDisplayMedia** (Windows process loopback). Zero drivers extras.
+---
+
+## 🇧🇷 Português
+
+### O problema
+
+Reuniões internacionais travam na barreira do idioma. Soluções de legenda existem, mas
+quebram o fluxo da conversa. A proposta aqui é diferente: um **middleware de áudio** que se
+coloca entre o seu headset e o app de chamada e traduz **a voz** nas duas direções, em tempo
+real, preservando tom e cadência do falante.
+
+> Você fala em português → o outro lado ouve em inglês. O outro fala em inglês → você ouve em
+> português. Tudo ao vivo, com latência de ~500 ms.
+
+### Destaques técnicos
+
+- **Pipeline de áudio em tempo real bidirecional** com duas sessões WebRTC independentes
+  (uma por direção), conectadas à **OpenAI Realtime API**.
+- **Captura sem drivers extras**: usa apenas **1 cabo virtual** (VB-CABLE) + **captura de janela
+  via `getDisplayMedia`** (Windows process loopback) para o áudio do outro lado — zero segundo cabo, zero reboot adicional.
+- **Echo gate** próprio: evita que a tradução que toca nos fones seja recapturada e re-traduzida
+  (loop de eco), e o modelo evita re-traduzir fala já no idioma alvo.
+- **Push-to-talk com hotkeys globais** (funciona com o app minimizado) além do modo contínuo com VAD.
+- **Segurança da chave**: a `OPENAI_API_KEY` nunca sai do *main process* do Electron e é
+  armazenada criptografada via `safeStorage`.
+- **Painel de custo** em tempo real (tempo decorrido + estimativa em US$).
+- **70+ idiomas** de entrada (auto-detectados) e **13** de saída.
+
+### Arquitetura
 
 ```
 DIREÇÃO A (eu falo → outro ouve)
-+-------------------+        +----------------+        +------------------+
-| Headset (mic)     | -----> | Sessão A->B    | -----> | CABLE Input      |
-+-------------------+        | (PT -> EN)     |        +--------+---------+
-                             +----------------+                 |
-                                                                v
-                                                      [App de chamada usa
-                                                       CABLE Output como MIC]
+┌───────────────┐     ┌──────────────┐     ┌──────────────┐
+│ Headset (mic) │ ──> │ Sessão A→B   │ ──> │ CABLE Input  │ ─> [app usa CABLE Output como MIC]
+└───────────────┘     │ (PT → EN)    │     └──────────────┘
+                      └──────────────┘
 
 DIREÇÃO B (outro fala → eu ouço)
-[App de chamada toca o áudio nos seus fones normalmente]
-                                |
-                                | + Tradutor captura via "Selecionar janela"
-                                v
-+------------------------+        +----------------+        +------------------+
-| Áudio da janela do app | -----> | Sessão B->A    | -----> | Fones físicos    |
-| (getDisplayMedia)      |        | (EN -> PT)     |        +------------------+
-+------------------------+        +----------------+
+┌────────────────────────┐     ┌──────────────┐     ┌──────────────┐
+│ Áudio da janela do app │ ──> │ Sessão B→A   │ ──> │ Fones físicos│
+│ (getDisplayMedia)      │     │ (EN → PT)    │     └──────────────┘
+└────────────────────────┘     └──────────────┘
 ```
 
-## Requisitos
+### Stack
 
-- **Windows 10/11** (a aplicação compila para `.exe`).
-- **Node.js 20+** para desenvolvimento.
-- **Chave de API da OpenAI** com acesso à API de tradução em tempo real. Crie em <https://platform.openai.com/api-keys>.
-- **VB-CABLE** instalado (donationware da VB-Audio Software, ~1MB). Apenas 1 cabo é necessário.
+| Camada | Tecnologia |
+| --- | --- |
+| App desktop | Electron 33 |
+| UI | React 18 + TypeScript |
+| Estado | Zustand |
+| Build | electron-vite + electron-builder (instalador NSIS) |
+| Testes | Vitest |
+| IA / voz | OpenAI Realtime API (WebRTC) |
+| Áudio | VB-CABLE + `getDisplayMedia` (process loopback) |
 
-## Instalação do VB-CABLE (passo a passo)
-
-1. Acesse <https://vb-audio.com/Cable/> e baixe o pacote **VBCABLE_Driver_Pack**.
-2. Extraia o ZIP em uma pasta local (ex.: `C:\VBCABLE`).
-3. Clique com o botão direito em `VBCABLE_Setup_x64.exe` (ou `VBCABLE_Setup.exe` em 32-bit) e escolha **Executar como administrador**.
-4. Clique em **Install Driver**.
-5. **Reinicie o Windows** após a instalação.
-6. Após reiniciar, abra Painel de Controle → Som e verifique a presença de **CABLE Input** (Reprodução) e **CABLE Output** (Gravação).
-
-## Configurando a chave da OpenAI
-
-Há duas formas equivalentes:
-
-- **Pela aplicação**: abra o Tradutor → Configurações ou pelo assistente de primeira execução. A chave é armazenada criptografada via Electron `safeStorage` no seu perfil de usuário.
-- **Via `.env`** (apenas em desenvolvimento): copie `.env.example` para `.env` e preencha:
-  ```env
-  OPENAI_API_KEY=sk-...
-  ```
-
-## Como rodar em desenvolvimento
+### Como rodar
 
 ```bash
 npm install
-npm run dev
+npm run dev            # janela Electron com hot reload
+npm run package        # gera o instalador .exe (NSIS)
 ```
 
-Isso abre a janela do Electron com hot reload do renderer.
+Requer **Windows 10/11**, **Node 20+**, uma **chave da OpenAI** e o **VB-CABLE** instalado.
+A chave pode ser configurada pela própria UI (assistente de primeira execução) ou via `.env`.
 
-## Como gerar o instalador (.exe)
+### Roadmap
+
+Clonagem de voz (saída com a voz real do falante) via pipeline STT → tradução → TTS clonado.
+Atualmente a tradução usa as vozes sintéticas da OpenAI, priorizando latência baixa.
+
+---
+
+## 🇺🇸 English
+
+### The problem
+
+International meetings stall on the language barrier. Caption tools exist but break the flow of
+conversation. This takes a different route: an **audio middleware** that sits between your headset
+and the call app and translates **the actual voice** in both directions, in real time, preserving
+the speaker's tone and cadence.
+
+> You speak Portuguese → the other side hears English. They speak English → you hear Portuguese.
+> All live, with ~500 ms latency.
+
+### Technical highlights
+
+- **Real-time bidirectional audio pipeline** with two independent WebRTC sessions (one per
+  direction) wired to the **OpenAI Realtime API**.
+- **No extra drivers**: a single virtual cable (VB-CABLE) plus **window audio capture via
+  `getDisplayMedia`** (Windows process loopback) — no second cable, no extra reboot.
+- **Custom echo gate** that prevents the translated audio playing in your headphones from being
+  recaptured and re-translated; the model also skips re-translating speech already in the target language.
+- **Global push-to-talk hotkeys** (work while minimized) plus a continuous VAD mode.
+- **Key safety**: the `OPENAI_API_KEY` never leaves Electron's main process and is stored
+  encrypted via `safeStorage`.
+- **Live cost panel** (elapsed time + USD estimate).
+- **70+ input languages** (auto-detected), **13 output languages**.
+
+### Stack
+
+Electron 33 · React 18 · TypeScript · Zustand · electron-vite/electron-builder · Vitest ·
+OpenAI Realtime API (WebRTC) · VB-CABLE + `getDisplayMedia`.
+
+### Getting started
 
 ```bash
-npm run package
+npm install
+npm run dev            # Electron window with hot reload
+npm run package        # build the .exe installer (NSIS)
 ```
 
-O instalador NSIS será gerado em `release/Tradutor Realtime-Setup-<versão>.exe`.
+Requires **Windows 10/11**, **Node 20+**, an **OpenAI API key**, and **VB-CABLE** installed.
+The key can be set from the in-app first-run wizard or via `.env`.
 
-## Uso passo a passo
+---
 
-1. **Abra o Tradutor Realtime.** Na primeira execução, um assistente vai te guiar pelos 4 passos.
-2. **Configure sua chave da OpenAI** (assistente passo 1 ou Configurações).
-3. **Confirme que VB-CABLE está instalado** (assistente passo 2).
-4. **Configure o app de chamada** (assistente passo 3):
-   - **Microfone do app de chamada** → `CABLE Output (VB-Audio Virtual Cable)`.
-   - **Alto-falante do app de chamada** → mantenha seus fones físicos normalmente.
-5. **No Tradutor, na Direção A** ("Eu falo → o outro ouve"):
-   - Captura: seu microfone físico (ex.: "Microfone (Headset USB)").
-   - Saída: `CABLE Input` (já vem sugerido com ⭐).
-   - De: Auto-detectar ou seu idioma.
-   - Para: idioma do outro lado.
-   - Clique em **Iniciar tradução**.
-6. **Na Direção B** ("Outro fala → eu ouço"):
-   - Inicie a chamada primeiro.
-   - Clique em **"Selecionar janela / aba do app de chamada"**.
-   - Escolha a janela (Teams/Zoom/Discord) ou aba do navegador (Meet) no picker do Windows.
-   - **Marque a opção "Compartilhar áudio"** no picker.
-   - Saída: seus fones físicos (sugerido por padrão).
-   - De: Auto-detectar.
-   - Para: seu idioma.
-   - Clique em **Iniciar tradução**.
-
-### Modos
-
-- **Contínuo (padrão)**: o modelo detecta automaticamente quando alguém está falando.
-- **Push-to-talk**: segure as teclas configuradas (padrão F1 para sua fala, F2 para escutar). As hotkeys são globais — funcionam mesmo quando o Tradutor está minimizado.
-
-## Configurações por aplicativo
-
-| App      | Microfone (capturar saída do Tradutor) | Alto-falante                | Direção B (captura)         |
-| -------- | --------------------------------------- | --------------------------- | --------------------------- |
-| Teams    | CABLE Output                            | Fones físicos               | Selecione "Microsoft Teams" |
-| Zoom     | CABLE Output                            | Fones físicos               | Selecione "Zoom Meeting"    |
-| Discord  | CABLE Output                            | Fones físicos               | Selecione "Discord"         |
-| Meet (Chrome) | CABLE Output                       | Fones físicos               | Selecione a aba do Meet     |
-
-## Por que ouço o áudio original junto da tradução?
-
-Sim, isso é esperado. Como a versão atual usa **getDisplayMedia para capturar o áudio do app de chamada** (em vez de um segundo cabo virtual), o áudio original continua tocando normalmente nos seus fones. A tradução toca em paralelo.
-
-**Como reduzir a sobreposição:**
-
-- Abaixe o volume do app de chamada para ~30-50% (não mute, ou o Tradutor não captura nada).
-- Ou roteie o áudio do app para um dispositivo que você não esteja usando (ex.: speakers internos mudos), mantendo apenas a tradução nos fones.
-
-Essa abordagem foi escolhida por dispensar a instalação de um segundo cabo virtual (VB-CABLE A+B) ou reboot adicional.
-
-## Custos estimados
-
-A API cobra **US$ 0,034 por minuto** de áudio processado. Como o Tradutor mantém duas sessões (uma por direção), o custo total de uma chamada bidirecional fica em torno de **US$ 4,08/hora por direção**, totalizando **~US$ 8/hora**. O painel mostra o tempo decorrido e o custo estimado.
-
-## Idiomas suportados
-
-- **Entrada (auto-detectada)**: 70+ idiomas. Veja a lista completa na UI.
-- **Saída**: 13 idiomas — Português, Inglês, Espanhol, Francês, Alemão, Italiano, Japonês, Chinês, Russo, Coreano, Híndi, Indonésio, Vietnamita.
-
-## Troubleshooting
-
-### "Nenhum dispositivo encontrado" ou nomes em branco
-
-Permissão de microfone não foi concedida. Reinicie o Tradutor e permita acesso quando solicitado.
-
-### VB-CABLE não detectado mesmo após instalar
-
-- Confirme que reiniciou o Windows após a instalação.
-- Em **Painel de Controle → Som**, certifique-se de que `CABLE Input` e `CABLE Output` aparecem.
-- Clique em **Verificar novamente** no assistente.
-
-### O outro lado escuta minha voz original junto com a tradução
-
-Você configurou o microfone do app de chamada incorretamente. Ele deve ser `CABLE Output`, **não** o seu mic físico.
-
-### O picker não mostra áudio na janela selecionada
-
-- Algumas aplicações com DRM (raro em apps de chamada) bloqueiam captura de áudio. Tente capturar a tela inteira como alternativa.
-- No picker, **certifique-se de marcar a caixa "Compartilhar áudio"** antes de confirmar.
-- No Teams desktop, se mesmo assim não capturar, fechar e abrir o Teams costuma resolver.
-
-### Eco / loop de tradução
-
-Se o áudio traduzido (que toca nos seus fones) for capturado de volta pelo `getDisplayMedia`, pode ocorrer eco. Mitigação:
-- Use fones com boa vedação (não speakers abertos).
-- O modelo de tradução evita re-traduzir fala já no idioma alvo, então loops curtos tendem a se autocorrigir.
-
-### O modelo fica em silêncio quando o outro lado fala no idioma alvo
-
-Comportamento esperado. O modelo evita re-traduzir fala que já está no idioma alvo.
-
-### "OPENAI_API_KEY ausente"
-
-Abra **Configurações** e salve sua chave. Em desenvolvimento você também pode usar um arquivo `.env`.
-
-### Hotkey de push-to-talk não funciona
-
-Alguma outra aplicação pode estar registrando o mesmo atalho globalmente. Mude para outra tecla em Configurações.
-
-## Roadmap: clonagem de voz (não implementado)
-
-Hoje a tradução usa as vozes sintéticas pré-definidas da API da OpenAI. Para que a tradução
-saia com a **sua voz real** (Direção A) e a **voz real da outra pessoa** (Direção B), seria
-necessário usar o programa Custom Voices da OpenAI (acesso limitado, contato via sales) ou
-montar um pipeline alternativo com STT + tradução + TTS clonado externo.
-
-Arquitetura alvo (estimada, ainda não implementada):
-
-1. **STT** em tempo real — modelo de transcrição em streaming.
-2. **Tradução** — LLM chamado por frase/segmento curto.
-3. **TTS clonado** — ex.: ElevenLabs Voice Cloning, com voz amostrada da pessoa durante os primeiros
-   ~30 segundos da chamada.
-
-Custos e contrapartidas:
-
-- Latência sobe de ~500 ms (atual) para ~1,5–3 s por frase (STT + LLM + TTS encadeados).
-- Custo total ~2–4× maior (cada provedor cobra à parte).
-- O motor `TranslationSession` precisaria ser refeito para o pipeline encadeado (sem WebRTC direto
-  com a OpenAI). Os componentes de UI/configuração continuam reutilizáveis.
-
-Por enquanto a feature fica adiada; a versão atual prioriza latência baixa com voz sintética.
-
-## Estrutura do projeto
-
-```
-src/
-├── main/         # Processo principal do Electron (Node.js)
-├── preload/      # Bridge segura main↔renderer
-├── shared/       # Tipos e listas de idiomas
-└── renderer/     # UI React + WebRTC
-    ├── translation/  # TranslationSession, PttController, DeviceManager
-    ├── components/   # DirectionPanel, LoopbackPicker, LanguageSelector, etc
-    ├── hooks/        # useDevices, useTranslationSession
-    └── store/        # Zustand sincronizado com electron-store
-```
-
-## Licença
-
-MIT.
+<sub>Autor / Author: **Paulo Bueno** · [github.com/paulobueno164](https://github.com/paulobueno164)</sub>
