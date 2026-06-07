@@ -1,0 +1,36 @@
+appId: com.tradutor.realtime
+productName: Tradutor Realtime
+directories:
+  output: release
+  buildResources: resources
+files:
+  - out/**/*
+  - package.json
+  - "!**/.env"
+  - "!**/.env.*"
+  - "!**/.env.example"
+extraResources:
+  - from: resources/icon.ico
+    to: icon.ico
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: "${productName}-Setup-${version}.${ext}"
+  icon: resources/icon.ico
+  signtoolOptions:
+    certificateFile: signing/code-signing.pfx
+    certificatePassword: tradutor2026
+    signingHashAlgorithms:
+      - sha256
+    rfc3161TimeStampServer: http://timestamp.digicert.com
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Tradutor Realtime
+extraMetadata:
+  main: out/main/index.js
